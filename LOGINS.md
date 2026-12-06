@@ -27,8 +27,8 @@ checks the code matches, and approves.
       Its login is stored in `~/.gemini/antigravity-cli/`.
 - [ ] **agents-health (healthchecks.io)**:
       1. In healthchecks.io, create the check **agents-health**: period 1 hour,
-         grace 2 hours, notification integration on. (The timer pings every 5 minutes;
-         `/fail` pings alert at once, a silent VM after about 3 hours.)
+         grace 2 hours, notification integration on. (The timer pings hourly;
+         a detected problem alerts on the next run, a silent VM after about 3 hours.)
       2. Copy its ping URL, then on the VM:
          ```bash
          sudo install -o root -g root -m 600 /dev/null /etc/agents-health.env
