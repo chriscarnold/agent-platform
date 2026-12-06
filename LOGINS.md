@@ -26,8 +26,9 @@ checks the code matches, and approves.
       /proc/cpuinfo` finds the flag): run `agy`, sign in with the Google account.
       Its login is stored in `~/.gemini/antigravity-cli/`.
 - [ ] **agents-health (healthchecks.io)**:
-      1. In healthchecks.io, create the check **agents-health**: period 5 minutes,
-         grace 10 minutes, notification integration on.
+      1. In healthchecks.io, create the check **agents-health**: period 1 hour,
+         grace 2 hours, notification integration on. (The timer pings every 5 minutes;
+         `/fail` pings alert at once, a silent VM after about 3 hours.)
       2. Copy its ping URL, then on the VM:
          ```bash
          sudo install -o root -g root -m 600 /dev/null /etc/agents-health.env

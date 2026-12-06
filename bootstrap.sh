@@ -13,8 +13,9 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Pinned versions. Bump here, re-run, commit.
 # ---------------------------------------------------------------------------
-NODEJS_VERSION="20.19.2+dfsg-1+deb13u3"   # Debian apt (nodejs)
-NPM_VERSION="9.2.0~ds1-3"                 # Debian apt (npm)
+NODE_VERSION="26.14.0"                    # nodejs.org tarball, Active LTS "Lithium" (EOL 2029-04-30)
+NODE_SHA256="9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1"  # node-v26.14.0-linux-x64.tar.xz
+# npm comes bundled with Node (26.14.0 ships npm 11.21.3). Debian's nodejs/npm packages are removed.
 CLAUDE_VERSION="2.1.337"                  # minimum: Claude Code updates itself
 UV_VERSION="0.11.26"
 VIBE_VERSION="3.2.1"                      # PyPI mistral-vibe, installed with uv
@@ -31,7 +32,7 @@ COMPOSE_VERSION="5.8.1-1~debian.13~trixie"
 DOCKER_DAEMON_JSON='{"dns": ["192.168.1.1", "1.1.1.1"]}'
 # agy has no version pin: its installer always fetches the latest and it updates itself.
 
-BASE_PACKAGES=(ca-certificates curl git)
+BASE_PACKAGES=(ca-certificates curl git xz-utils tmux)  # tmux: fallback session manager next to herdr (APB-33)
 
 # ---------------------------------------------------------------------------
 DRY_RUN=0
@@ -161,8 +162,48 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-section "Node.js + npm (Debian)"
-apt_pin "nodejs=$NODEJS_VERSION" "npm=$NPM_VERSION"
+section "Node.js LTS + npm (nodejs.org tarball in /usr/local)"
+# Debian's nodejs (20.x, past end of life) and npm: remove them, plus the node-* libraries
+# that only they pulled in (autoremove candidates that appear because of this purge).
+debian_node=()
+for p in nodejs npm; do [[ -n "$(deb_version "$p")" ]] && debian_node+=("$p"); done
+if (( ${#debian_node[@]} )); then
+  change "remove Debian ${debian_node[*]} (Node $(deb_version nodejs)) and their orphaned libraries"
+  if (( DRY_RUN )); then
+    printf '          would run: sudo apt-get purge -y %s, then purge the orphans it leaves\n' "${debian_node[*]}"
+  else
+    orphans_before=$(apt-get -s autoremove 2>/dev/null | awk '/^Remv/ {print $2}' | sort)
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "${debian_node[@]}" >/dev/null
+    orphans_after=$(apt-get -s autoremove 2>/dev/null | awk '/^Remv/ {print $2}' | sort)
+    mapfile -t new_orphans < <(comm -13 <(printf '%s\n' "$orphans_before") <(printf '%s\n' "$orphans_after") | sed '/^$/d')
+    if (( ${#new_orphans[@]} )); then
+      sudo env DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "${new_orphans[@]}" >/dev/null
+    fi
+    hash -r
+  fi
+else
+  ok "no Debian nodejs/npm packages"
+fi
+
+have=$(/usr/local/bin/node --version 2>/dev/null || true)
+if [[ "$have" == "v$NODE_VERSION" ]]; then
+  ok "node $have, npm $(/usr/local/bin/npm --version 2>/dev/null || echo '?')"
+else
+  change "node ${have:-missing} -> v$NODE_VERSION"
+  node_tar="node-v$NODE_VERSION-linux-x64.tar.xz"
+  if (( ! DRY_RUN )); then
+    fetch "https://nodejs.org/dist/v$NODE_VERSION/$node_tar" "$TMP/$node_tar"
+    if [[ "$(sha256sum "$TMP/$node_tar" | awk '{print $1}')" != "$NODE_SHA256" ]]; then
+      echo "Node.js checksum mismatch, refusing to install" >&2
+      exit 1
+    fi
+  fi
+  # replace the bundled npm cleanly; globally installed packages (playwright) stay
+  run sudo rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack
+  run sudo tar -xJf "$TMP/$node_tar" -C /usr/local --strip-components=1 --no-same-owner \
+      --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md
+  hash -r
+fi
 
 # ---------------------------------------------------------------------------
 section "gh (GitHub CLI apt repo)"
