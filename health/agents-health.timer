@@ -1,0 +1,11 @@
+[Unit]
+Description=Run agents-health every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:0/5
+AccuracySec=30s
+Unit=agents-health.service
+
+[Install]
+WantedBy=timers.target

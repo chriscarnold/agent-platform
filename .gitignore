@@ -1,0 +1,24 @@
+# secrets and local env files (examples are allowed)
+.env
+.env.*
+*.env
+!*.env.example
+
+# keys and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+*credentials*
+*secret*
+oauth_creds.json
+hosts.yml
+.netrc
+
+# editor / OS noise
+*.swp
+*~
+.DS_Store
