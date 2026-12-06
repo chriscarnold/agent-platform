@@ -32,7 +32,7 @@ COMPOSE_VERSION="5.8.1-1~debian.13~trixie"
 DOCKER_DAEMON_JSON='{"dns": ["192.168.1.1", "1.1.1.1"]}'
 # agy has no version pin: its installer always fetches the latest and it updates itself.
 
-BASE_PACKAGES=(ca-certificates curl git xz-utils)
+BASE_PACKAGES=(ca-certificates curl git xz-utils tmux)  # tmux: fallback session manager next to herdr (APB-33)
 
 # ---------------------------------------------------------------------------
 DRY_RUN=0

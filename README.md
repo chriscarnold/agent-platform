@@ -7,6 +7,7 @@ What `bootstrap.sh` installs, at pinned versions (variables at the top of the sc
 
 | Tool | How |
 |---|---|
+| tmux | Debian apt (fallback next to herdr) |
 | Node.js 26 LTS + npm | official nodejs.org tarball into `/usr/local`, SHA-256 checked; removes Debian's `nodejs`/`npm` (Node 20, past end of life) |
 | Claude Code | native installer (`claude.ai/install.sh <version>`), minimum version: it updates itself |
 | uv + Vibe CLI (Mistral) | Astral installer for uv; `uv tool install mistral-vibe==<version>` on uv's CPython 3.14 |
