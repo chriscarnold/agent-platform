@@ -405,6 +405,11 @@ if sudo test -f "$ENV_FILE"; then
   sudo grep -q '^HC_URL=https://' "$ENV_FILE" || warn "$ENV_FILE has no line starting with HC_URL=https://"
   if systemctl is-enabled --quiet agents-health.timer 2>/dev/null; then
     ok "agents-health.timer enabled"
+    if (( units_changed )); then
+      # a running timer keeps its old schedule until restarted
+      change "restart agents-health.timer (unit changed)"
+      run sudo systemctl restart agents-health.timer
+    fi
   else
     change "enable agents-health.timer"
     run sudo systemctl enable --now agents-health.timer

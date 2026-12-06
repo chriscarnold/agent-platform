@@ -16,7 +16,7 @@ What `bootstrap.sh` installs, at pinned versions (variables at the top of the sc
 | gh | `cli.github.com` apt repo |
 | Playwright + Chromium, Firefox, WebKit | global npm, `playwright install-deps`, `playwright install` |
 | Docker Engine + buildx + compose | `download.docker.com` apt repo, DNS pin in `/etc/docker/daemon.json` |
-| agents-health | script in `/usr/local/sbin`, systemd service + 5-minute timer |
+| agents-health | script in `/usr/local/sbin`, systemd service + hourly timer |
 | Antigravity CLI (`agy`) | optional, `--with-agy`; latest only; needs CPU flag `pclmulqdq` (Proxmox CPU type `host`) |
 
 Gemini CLI is dropped (no paid API key); bootstrap removes it if present but leaves `~/.gemini`,
@@ -87,7 +87,8 @@ Exact steps to prove the repo can rebuild the VM, without touching the live `age
 
 ## agents-health
 
-Same design as `nucc-health` on nucc, written fresh. Every 5 minutes the timer runs
+Same design as `nucc-health` on nucc, written fresh. Every hour (plus a random 0–5 min delay,
+and 5 min after boot) the timer runs
 `/usr/local/sbin/agents-health.sh`, which checks:
 
 - disk and inode use > 85 % on `/` and `/var/lib/docker`
@@ -100,9 +101,10 @@ All OK: it pings the healthchecks.io URL. Any problem: it pings `<URL>/fail` wit
 reason in the body (no secrets).
 
 **Check timing:** the healthchecks.io check `agents-health` uses **period 1 hour, grace 2 hours**
-(chosen 2026-12-06), while the timer pings every 5 minutes. A problem the script detects
-alerts at once (the `/fail` ping). If the VM, the timer or the network stops altogether, the
-check only goes down about 3 hours after the last ping. Thresholds are environment variables (`DISK_MAX`,
+(chosen 2026-12-06), matching the hourly timer (`OnCalendar=hourly`, `RandomizedDelaySec=5min`,
+`OnBootSec=5min`). A problem the script detects alerts on the next run, so within about an hour
+(the `/fail` ping). If the VM, the timer or the network stops altogether, the check goes down
+about 3 hours after the last ping. Thresholds are environment variables (`DISK_MAX`,
 `INODE_MAX`, `MEM_AVAIL_MIN`, `SWAP_MAX`, `LOAD_FACTOR`, `HEALTH_PATHS`, `CHECK_DOCKER`); set
 them with `sudo systemctl edit agents-health.service`. `DRY_RUN=1` prints the result without
 pinging. The URL is read from `/etc/agents-health.env` (root:root, 600, line `HC_URL=...`),

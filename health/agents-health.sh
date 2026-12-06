@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agents-health: heartbeat for the agents VM, reported to healthchecks.io.
 #
-# Run by agents-health.timer every 5 minutes (as root). Checks the VM and then:
+# Run by agents-health.timer hourly (as root). Checks the VM and then:
 #   all OK      -> POST to $HC_URL       (body: short summary)
 #   any problem -> POST to $HC_URL/fail  (body: short list of reasons)
 # The body never contains secrets; the ping URL itself is never printed.
