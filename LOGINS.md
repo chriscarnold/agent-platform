@@ -42,3 +42,19 @@ checks the code matches, and approves.
          ./bootstrap.sh                                     # enables agents-health.timer
          systemctl list-timers 'agents-health*'
          ```
+- [ ] **Hermes (Mistral API key)**, only if set up with `--with-hermes`:
+      1. In the Mistral console (La Plateforme), use or create an API key for Hermes; it is
+         stored in Vaultwarden.
+      2. Paste it into **`~/src/agent-platform/hermes/.env`** with an editor (not on a command
+         line, so it stays out of shell history):
+         ```bash
+         nano ~/src/agent-platform/hermes/.env    # line: MISTRAL_API_KEY=<the key>
+         ```
+         The file is mode 600 and gitignored. No quotes, no spaces, no `export`.
+      3. Start and check:
+         ```bash
+         ./bootstrap.sh --with-hermes      # starts the container now that the key is set
+         hermes doctor                     # no "MISTRAL_API_KEY ... not set" error
+         hermes -z "Say hello in five words."
+         ```
+      Never use Google OAuth or the Claude subscription login in Hermes.

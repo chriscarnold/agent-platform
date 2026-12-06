@@ -1,0 +1,28 @@
+# Hermes Agent on the agents VM (APB-34). Config and docs: hermes/README.md.
+# Docs: https://hermes-agent.nousresearch.com/docs/user-guide/docker
+name: hermes
+services:
+  hermes:
+    # Pinned by tag AND digest (same image as the nucc-dev trial). Bump both together.
+    image: nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+    container_name: hermes
+    restart: unless-stopped
+    # Keeps the container alive under s6. No messaging platform is configured, and the
+    # API server stays off (it needs API_SERVER_ENABLED=true), so nothing listens.
+    command: gateway run
+    # MISTRAL_API_KEY only. hermes/.env is mode 600 and gitignored; config.yaml names the
+    # variable (key_env) and never holds the key.
+    env_file: .env
+    environment:
+      # The entrypoint starts as root (s6-overlay) and drops every Hermes process to this
+      # UID/GID, so ./data and ~/work stay owned by chris. Do not set `user:` here.
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Europe/London
+    volumes:
+      # Only these two. Never the Docker socket, $HOME or ~/.ssh.
+      - ./data:/opt/data           # config.yaml, sessions, memories/, skills/, logs/ (gitignored)
+      - ${HOME}/work:/work         # Hermes's workspace; the CLI starts here (see ./hermes)
+    # No published ports.
+    mem_limit: 2g
+    cpus: 2

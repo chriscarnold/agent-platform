@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# hermes: open the Hermes CLI inside the running "hermes" container, starting in /work
+# (= ~/work on the VM), so Hermes loads ~/work/AGENTS.md as its project context.
+# HERDR_AGENT=hermes tells herdr that this `docker exec` is Hermes, so a herdr pane shows its
+# idle/working/blocked state; herdr cannot see the process inside the container.
+# docker exec runs as root, and the image's shim drops to the hermes user (PUID 1000).
+set -euo pipefail
+if [[ -t 0 && -t 1 ]]; then tty=(-it); else tty=(-i); fi
+exec env HERDR_AGENT=hermes docker exec "${tty[@]}" -w /work hermes hermes "$@"

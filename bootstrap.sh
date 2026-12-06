@@ -4,6 +4,7 @@
 #   ./bootstrap.sh              install / fix whatever is missing or at the wrong version
 #   ./bootstrap.sh --dry-run    only report what would change
 #   ./bootstrap.sh --with-agy   also install the Antigravity CLI (needs CPU flag pclmulqdq)
+#   ./bootstrap.sh --with-hermes  also set up Hermes Agent in Docker (hermes/README.md)
 #
 # Idempotent: safe to re-run. Each step checks first and skips when already right.
 # Run as the normal user (not root); it uses sudo for system-wide parts.
@@ -37,11 +38,13 @@ BASE_PACKAGES=(ca-certificates curl git xz-utils tmux)  # tmux: fallback session
 # ---------------------------------------------------------------------------
 DRY_RUN=0
 WITH_AGY=0
+WITH_HERMES=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run)  DRY_RUN=1 ;;
     --with-agy) WITH_AGY=1 ;;
-    -h|--help)  sed -n '2,11p' "$0"; exit 0 ;;
+    --with-hermes) WITH_HERMES=1 ;;
+    -h|--help)  sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -139,7 +142,7 @@ if [[ "$(dpkg --print-architecture)" != amd64 ]]; then
   exit 1
 fi
 sudo true   # prompts once if sudo needs a password (not -v: it ignores NOPASSWD rules when other rules exist)
-ok "$PRETTY_NAME, user $USER, dry-run=$DRY_RUN, with-agy=$WITH_AGY"
+ok "$PRETTY_NAME, user $USER, dry-run=$DRY_RUN, with-agy=$WITH_AGY, with-hermes=$WITH_HERMES"
 if (( DRY_RUN )); then
   say "  (dry run: nothing will be changed)"
 fi
@@ -384,6 +387,89 @@ else
     ok "agy present but not managed (use --with-agy)"
   else
     ok "skipped (use --with-agy)"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+section "Hermes Agent (optional, Docker)"
+# Everything Hermes needs lives in $REPO_DIR/hermes; see hermes/README.md.
+# Never reads or prints the API key: it only checks that the variable has a value.
+HERMES_DIR="$REPO_DIR/hermes"
+HERMES_WORK="$HOME/work"
+if (( WITH_HERMES )); then
+  # user-owned files: copy SRC to DEST if missing or different
+  install_user_file() {
+    local src=$1 dest=$2 mode=$3
+    if [[ -f "$dest" ]] && cmp -s "$src" "$dest" && [[ "$(stat -c '%a' "$dest")" == "$mode" ]]; then
+      ok "$dest"
+    else
+      change "install $dest"
+      run install -D -m "$mode" "$src" "$dest"
+    fi
+  }
+  for d in "$HERMES_WORK" "$HERMES_DIR/data"; do
+    if [[ -d "$d" ]]; then ok "$d/"; else change "mkdir $d"; run mkdir -p "$d"; fi
+  done
+  install_user_file "$HERMES_DIR/AGENTS.md" "$HERMES_WORK/AGENTS.md" 644
+  install_user_file "$HERMES_DIR/hermes" "$LOCAL_BIN/hermes" 755
+
+  # config.yaml: seed once; Hermes owns the live copy after that (model switches, migrations)
+  if [[ -f "$HERMES_DIR/data/config.yaml" ]]; then
+    if cmp -s "$HERMES_DIR/config.yaml" "$HERMES_DIR/data/config.yaml"; then
+      ok "hermes/data/config.yaml (= hermes/config.yaml)"
+    else
+      ok "hermes/data/config.yaml (Hermes-managed, differs from hermes/config.yaml; not overwritten)"
+    fi
+  else
+    change "seed hermes/data/config.yaml from hermes/config.yaml"
+    run install -m 600 "$HERMES_DIR/config.yaml" "$HERMES_DIR/data/config.yaml"
+  fi
+
+  # hermes/.env: created empty (mode 600) from the example; the key is pasted by hand (LOGINS.md)
+  key_set=0
+  if [[ -f "$HERMES_DIR/.env" ]]; then
+    if [[ "$(stat -c '%a' "$HERMES_DIR/.env")" == 600 ]]; then
+      ok "hermes/.env (600)"
+    else
+      change "chmod 600 hermes/.env"
+      run chmod 600 "$HERMES_DIR/.env"
+    fi
+    grep -q '^MISTRAL_API_KEY=[^[:space:]]' "$HERMES_DIR/.env" && key_set=1   # leak-check: allow (pattern, not a key)
+  else
+    change "create hermes/.env (600, empty key) from hermes/.env.example"
+    run install -m 600 "$HERMES_DIR/.env.example" "$HERMES_DIR/.env"
+  fi
+
+  if ! command -v docker >/dev/null; then
+    warn "docker missing: Hermes container not set up"
+  elif ! docker info >/dev/null 2>&1; then
+    warn "docker not usable as $USER yet (log out and in for the docker group), then re-run --with-hermes"
+  else
+    image=$(awk '$1 == "image:" {print $2; exit}' "$HERMES_DIR/compose.yaml")
+    if docker image inspect "${image%%:*}@${image#*@}" >/dev/null 2>&1; then   # repo@sha256:...
+      ok "image ${image%%@*} (digest pinned)"
+    else
+      change "pull ${image%%@*}"
+      run docker compose --project-directory "$HERMES_DIR" pull -q
+    fi
+    if (( ! key_set )); then
+      warn "MISTRAL_API_KEY empty in $HERMES_DIR/.env: paste it (LOGINS.md, Hermes), then re-run --with-hermes to start Hermes"
+    else
+      cfg_want=$(docker compose --project-directory "$HERMES_DIR" config --hash hermes 2>/dev/null | awk '{print $2}')
+      cfg_have=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}} {{.State.Running}}' hermes 2>/dev/null || true)
+      if [[ -n "$cfg_want" && "$cfg_have" == "$cfg_want true" ]]; then
+        ok "hermes container running (config current)"
+      else
+        change "docker compose up -d (hermes)"
+        run docker compose --project-directory "$HERMES_DIR" up -d
+      fi
+    fi
+  fi
+else
+  if docker inspect hermes >/dev/null 2>&1; then
+    ok "hermes container present but not managed (use --with-hermes)"
+  else
+    ok "skipped (use --with-hermes)"
   fi
 fi
 
