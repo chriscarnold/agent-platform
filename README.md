@@ -7,7 +7,7 @@ What `bootstrap.sh` installs, at pinned versions (variables at the top of the sc
 
 | Tool | How |
 |---|---|
-| Node.js 20 + npm | Debian apt |
+| Node.js 26 LTS + npm | official nodejs.org tarball into `/usr/local`, SHA-256 checked; removes Debian's `nodejs`/`npm` (Node 20, past end of life) |
 | Claude Code | native installer (`claude.ai/install.sh <version>`), minimum version: it updates itself |
 | uv + Vibe CLI (Mistral) | Astral installer for uv; `uv tool install mistral-vibe==<version>` on uv's CPython 3.14 |
 | GitHub Copilot CLI | `gh.io/copilot-install` with `VERSION=`, minimum version: it can update itself |
@@ -70,7 +70,7 @@ Exact steps to prove the repo can rebuild the VM, without touching the live `age
    (`/etc/agents-health.env missing`).
 6. Log out and in, then check versions match the pins:
    ```bash
-   node --version; claude --version; vibe --version; uv --version; copilot --version
+   node --version; npm --version; claude --version; vibe --version; uv --version; copilot --version
    herdr --version; gh --version; playwright --version; docker --version; agy --version
    ls ~/.cache/ms-playwright; cat /etc/docker/daemon.json
    docker run --rm hello-world
@@ -96,7 +96,12 @@ Same design as `nucc-health` on nucc, written fresh. Every 5 minutes the timer r
 - `docker.service` active; no container `unhealthy` or `restarting`
 
 All OK: it pings the healthchecks.io URL. Any problem: it pings `<URL>/fail` with a short
-reason in the body (no secrets). Thresholds are environment variables (`DISK_MAX`,
+reason in the body (no secrets).
+
+**Check timing:** the healthchecks.io check `agents-health` uses **period 1 hour, grace 2 hours**
+(chosen 2026-12-06), while the timer pings every 5 minutes. A problem the script detects
+alerts at once (the `/fail` ping). If the VM, the timer or the network stops altogether, the
+check only goes down about 3 hours after the last ping. Thresholds are environment variables (`DISK_MAX`,
 `INODE_MAX`, `MEM_AVAIL_MIN`, `SWAP_MAX`, `LOAD_FACTOR`, `HEALTH_PATHS`, `CHECK_DOCKER`); set
 them with `sudo systemctl edit agents-health.service`. `DRY_RUN=1` prints the result without
 pinging. The URL is read from `/etc/agents-health.env` (root:root, 600, line `HC_URL=...`),
