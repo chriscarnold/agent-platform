@@ -12,7 +12,7 @@ jobs:
   shellcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: shellcheck all .sh files and the pre-commit hook
         run: |
           shellcheck --version
@@ -21,6 +21,6 @@ jobs:
   leak-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: leak check
         run: scripts/leak-check.sh
