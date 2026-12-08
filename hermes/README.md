@@ -71,9 +71,17 @@ hermes -z "hello"               # one-shot: answer and exit
 ```
 
 `hermes` is the wrapper: `docker exec -it -w /work hermes hermes "$@"` with
-`HERDR_AGENT=hermes` set, so in a herdr pane herdr shows Hermes's state (idle / working /
-blocked) like the other agents. herdr's `hermes` integration (session resume after a herdr
-restart) is not installed: it writes into `~/.hermes`, which doesn't exist on the VM.
+`HERDR_AGENT=hermes` set, so a herdr pane running it is labelled `hermes` next to the other
+agents.
+
+**herdr limitation: visible, no working state (APB-83).** herdr sees only `docker exec`,
+not the Hermes process inside the container, so the pane always reads `idle`, even while
+Hermes is working (`herdr agent prompt --wait` returns `agent_prompt_stalled`). herdr gets live
+state for Hermes from its `hermes` integration, a Hermes plugin that reports to the herdr
+socket. That socket is **deliberately not mounted** into the container: anything that can
+reach it can type into every herdr pane, host shells included, which would undo the
+container's isolation. A host-side relay that passes only the state, with no socket in the
+container, is APB-83. Until then, check `docker stats hermes` or the pane itself.
 
 Inside the chat: `/model custom:mistral:<model>` switches model for the session,
 `/usage` shows tokens and cost.
@@ -90,6 +98,9 @@ Inside the chat: `/model custom:mistral:<model>` switches model for the session,
 Roll back: put the old tag and digest back and `docker compose up -d`; if the config was
 migrated, restore it from `data/backups/`.
 
+After an update, check that it didn't add a new default plugin (`hermes plugins list`, or
+`git diff --no-index config.yaml data/config.yaml`).
+
 ## Webhook adapter (APB-36, not enabled)
 
 Hermes can take events over HTTP. To switch it on later:
@@ -102,6 +113,12 @@ Hermes can take events over HTTP. To switch it on later:
 
 Messaging platforms (Telegram etc.) are APB-37: none is configured, so `gateway run` connects
 to nothing.
+
+**Default plugin turned off:** on first start Hermes installs and enables the bundled
+`hermes-mobile-app-connector` (a gateway platform: push relay plus paired phone apps).
+That is gateway territory (APB-37), so `config.yaml` lists it under `plugins.disabled`.
+`_default_plugins_installed` stops Hermes from installing it again. To turn it on later:
+`hermes plugins enable hermes-mobile-app-connector`.
 
 ## Remove
 

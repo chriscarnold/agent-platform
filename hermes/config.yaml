@@ -35,3 +35,9 @@ memory:
 
 # Written by Hermes on first start (config schema v56 in v0.23.6); kept here so the seeded copy matches.
 _config_version: 56
+plugins:
+  enabled: []
+  disabled:
+    - hermes-mobile-app-connector
+_default_plugins_installed:
+  - hermes-mobile-app-connector
