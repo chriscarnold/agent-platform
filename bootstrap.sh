@@ -33,7 +33,7 @@ COMPOSE_VERSION="5.8.1-1~debian.13~trixie"
 DOCKER_DAEMON_JSON='{"dns": ["192.168.1.1", "1.1.1.1"]}'
 # agy has no version pin: its installer always fetches the latest and it updates itself.
 
-BASE_PACKAGES=(ca-certificates curl git xz-utils tmux)  # tmux: fallback session manager next to herdr (APB-33)
+BASE_PACKAGES=(ca-certificates curl git xz-utils tmux shellcheck)  # tmux: fallback session manager next to herdr (APB-33); shellcheck: lint before commits
 
 # ---------------------------------------------------------------------------
 DRY_RUN=0
@@ -211,15 +211,15 @@ fi
 # ---------------------------------------------------------------------------
 section "gh (GitHub CLI apt repo)"
 fetch https://cli.github.com/packages/githubcli-archive-keyring.gpg "$TMP/gh.gpg"
-install_root_file "$TMP/gh.gpg" /etc/apt/keyrings/githubcli-archive-keyring.gpg 644 && APT_UPDATED=0 || true
+if install_root_file "$TMP/gh.gpg" /etc/apt/keyrings/githubcli-archive-keyring.gpg 644; then APT_UPDATED=0; fi
 printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' > "$TMP/github-cli.list"
-install_root_file "$TMP/github-cli.list" /etc/apt/sources.list.d/github-cli.list 644 && APT_UPDATED=0 || true
+if install_root_file "$TMP/github-cli.list" /etc/apt/sources.list.d/github-cli.list 644; then APT_UPDATED=0; fi
 apt_pin "gh=$GH_VERSION"
 
 # ---------------------------------------------------------------------------
 section "Docker (docker.com apt repo)"
 fetch https://download.docker.com/linux/debian/gpg "$TMP/docker.asc"
-install_root_file "$TMP/docker.asc" /etc/apt/keyrings/docker.asc 644 && APT_UPDATED=0 || true
+if install_root_file "$TMP/docker.asc" /etc/apt/keyrings/docker.asc 644; then APT_UPDATED=0; fi
 cat > "$TMP/docker.sources" <<'EOF'
 Types: deb
 URIs: https://download.docker.com/linux/debian
@@ -228,7 +228,7 @@ Components: stable
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/docker.asc
 EOF
-install_root_file "$TMP/docker.sources" /etc/apt/sources.list.d/docker.sources 644 && APT_UPDATED=0 || true
+if install_root_file "$TMP/docker.sources" /etc/apt/sources.list.d/docker.sources 644; then APT_UPDATED=0; fi
 apt_pin "docker-ce=$DOCKER_VERSION" "docker-ce-cli=$DOCKER_VERSION" \
         "docker-ce-rootless-extras=$DOCKER_VERSION" "containerd.io=$CONTAINERD_VERSION" \
         "docker-buildx-plugin=$BUILDX_VERSION" "docker-compose-plugin=$COMPOSE_VERSION"
