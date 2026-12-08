@@ -22,3 +22,7 @@ hosts.yml
 *.swp
 *~
 .DS_Store
+
+# Hermes (hermes/README.md): API key file and runtime data (config copy, sessions, memories)
+hermes/.env
+hermes/data/

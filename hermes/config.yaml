@@ -1,0 +1,43 @@
+# Hermes config for the agents VM, kept in agent-platform (no secrets in this file).
+# bootstrap.sh --with-hermes copies it to hermes/data/config.yaml only when none exists:
+# Hermes rewrites its own copy (/model switches, upgrade migrations), so after that the
+# copy in data/ is live and bootstrap only warns when it differs from this file.
+# Reference: https://hermes-agent.nousresearch.com/docs/integrations/providers (Custom & Self-Hosted)
+
+# Mistral through its OpenAI-compatible endpoint (v0.23.6 has no native Mistral chat provider).
+providers:
+  mistral:
+    api: https://api.mistral.ai/v1
+    key_env: MISTRAL_API_KEY       # passed in by compose from hermes/.env
+
+model:
+  default: mistral-large-4-0       # Mistral Large 4 (v26.10): agentic, function calling, 1M context
+  provider: custom:mistral
+
+# Side tasks on the cheaper Mistral Small 4 (v26.03, function calling, 256K context).
+# Delegation (subagents) is left on "auto", which inherits the main model.
+auxiliary:
+  title_generation:
+    provider: mistral
+    model: mistral-small-4-0-26-03
+  compression:
+    provider: mistral
+    model: mistral-small-4-0-26-03
+  approval:
+    provider: mistral
+    model: mistral-small-4-0-26-03
+
+# Built-in memory only (MEMORY.md / USER.md in data/memories). No external memory
+# provider: Honcho is deferred.
+memory:
+  memory_enabled: true
+  user_profile_enabled: true
+
+# Written by Hermes on first start (config schema v56 in v0.23.6); kept here so the seeded copy matches.
+_config_version: 56
+plugins:
+  enabled: []
+  disabled:
+    - hermes-mobile-app-connector
+_default_plugins_installed:
+  - hermes-mobile-app-connector

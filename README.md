@@ -18,9 +18,10 @@ What `bootstrap.sh` installs, at pinned versions (variables at the top of the sc
 | Docker Engine + buildx + compose | `download.docker.com` apt repo, DNS pin in `/etc/docker/daemon.json` |
 | agents-health | script in `/usr/local/sbin`, systemd service + hourly timer |
 | Antigravity CLI (`agy`) | optional, `--with-agy`; latest only; needs CPU flag `pclmulqdq` (Proxmox CPU type `host`) |
+| Hermes Agent (Mistral) | optional, `--with-hermes`; Docker image pinned by digest, `hermes` wrapper; see [hermes/README.md](hermes/README.md) |
 
 Gemini CLI is dropped (no paid API key); bootstrap removes it if present but leaves `~/.gemini`,
-which `agy` also uses. Hermes will use Mistral.
+which `agy` also uses. Hermes uses Mistral (API key, never Google or Claude OAuth).
 
 `bootstrap.sh` never handles secrets or logins. Those are manual: [LOGINS.md](LOGINS.md).
 
@@ -30,6 +31,7 @@ which `agy` also uses. Hermes will use Mistral.
 ./bootstrap.sh --dry-run     # show what would change
 ./bootstrap.sh               # apply
 ./bootstrap.sh --with-agy    # also install agy
+./bootstrap.sh --with-hermes # also set up Hermes (Docker); flags combine
 ```
 
 Re-running is safe: every step checks first and prints `ok` or `CHANGE`. A run on a VM that
