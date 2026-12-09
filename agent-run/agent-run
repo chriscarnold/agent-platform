@@ -1,0 +1,310 @@
+#!/usr/bin/env bash
+# agent-run: the one entry point n8n uses to run a predefined Hermes task on the agents VM (APB-36).
+#
+# Installed by bootstrap.sh as /usr/local/bin/agent-run and used as the SSH forced command of
+# the n8n key in ~/.ssh/authorized_keys:
+#   restrict,command="/usr/local/bin/agent-run",from="192.168.1.143" ssh-ed25519 ... n8n-agents
+# sshd puts whatever the client asked to run in $SSH_ORIGINAL_COMMAND. Only these are accepted:
+#   ping                  {"ok":true,"host":"agents"}
+#   start <task>          start tasks/<task>.md in the background -> {"run_id":...,"state":"started"}
+#                         or {"state":"busy"} while another run holds the lock
+#   status <run_id>       {"run_id","task","state","started","finished","summary",
+#                          "tokens_in","tokens_out","model"}; state: running|done|failed|timeout
+#   result <run_id>       the run's final answer (plain text, capped at RESULT_CAP bytes)
+# Anything else: {"error":...} on stdout and exit 2. Unknown run_id: exit 1.
+#
+# Prompts come only from the task files: the caller sends a verb and a name or run id, never
+# text that reaches Hermes or a shell. Task file format: agent-run/README.md.
+set -euo pipefail
+umask 077
+
+TASKS_DIR=/usr/local/share/agent-run/tasks
+RUNS_DIR="$HOME/runs"
+KEEP_RUNS=50
+RESULT_CAP=$((512 * 1024))
+DEFAULT_TIMEOUT_MIN=30
+MAX_TIMEOUT_MIN=240
+CONTAINER=hermes
+MODELS=(mistral-large-4-0 mistral-small-2603)
+# Local testing only: honoured when the call did not come in over SSH.
+if [[ -z "${SSH_CONNECTION:-}" && -n "${AGENT_RUN_TASKS:-}" ]]; then TASKS_DIR=$AGENT_RUN_TASKS; fi
+
+TASK_RE='^[a-z0-9-]{1,40}$'
+RUN_ID_RE='^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$'
+
+# --- output helpers ----------------------------------------------------------
+# json k1 v1 k2 v2 ... : print one JSON object; values are strings, except true/false
+json() {
+  python3 -I -c '
+import json, sys
+a = sys.argv[1:]; o = {}
+for k, v in zip(a[0::2], a[1::2]):
+    o[k] = (v == "true") if v in ("true", "false") else v
+print(json.dumps(o, separators=(",", ":")))' "$@"
+}
+fail() { json error "$1"; exit "${2:-2}"; }
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# --- task files --------------------------------------------------------------
+# parse_task FILE: sets T_TOOLSETS, T_TIMEOUT_MIN, T_MODEL, T_PROMPT, or fails (exit 2)
+parse_task() {
+  local file=$1 i n key val ts t models_ok m
+  local -a lines parts
+  T_TOOLSETS="" T_TIMEOUT_MIN=$DEFAULT_TIMEOUT_MIN T_MODEL="" T_PROMPT=""
+  (( $(stat -c %s "$file") <= 16384 )) || fail "task file too large"
+  mapfile -t lines < "$file"
+  n=${#lines[@]}
+  [[ $n -gt 0 && "${lines[0]}" == "---" ]] || fail "task has no front matter"
+  for (( i = 1; i < n; i++ )); do
+    [[ "${lines[i]}" == "---" ]] && break
+    [[ "${lines[i]}" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    [[ "${lines[i]}" =~ ^([a-z_]+):[[:space:]]*(.*[^[:space:]])?[[:space:]]*$ ]] ||
+      fail "bad front matter line ${i}"
+    key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]:-}
+    case "$key" in
+      toolsets)
+        val=${val#[}; val=${val%]}
+        IFS=, read -ra parts <<< "$val"
+        ts=""
+        for t in "${parts[@]}"; do
+          t=${t//[[:space:]]/}
+          [[ -z "$t" ]] && continue
+          [[ "$t" =~ ^[a-z][a-z0-9_-]{0,30}$ ]] || fail "bad toolset name"
+          ts+="${ts:+,}$t"
+        done
+        T_TOOLSETS=$ts ;;
+      timeout_minutes)
+        if ! [[ "$val" =~ ^[0-9]{1,3}$ ]] || (( 10#$val < 1 || 10#$val > MAX_TIMEOUT_MIN )); then
+          fail "timeout_minutes must be 1-$MAX_TIMEOUT_MIN"
+        fi
+        T_TIMEOUT_MIN=$((10#$val)) ;;
+      model)
+        models_ok=0
+        for m in "${MODELS[@]}"; do [[ "$val" == "$m" ]] && models_ok=1; done
+        (( models_ok )) || fail "model not allowed"
+        T_MODEL=$val ;;
+      description) ;;
+      *) fail "unknown front matter key: $key" ;;
+    esac
+  done
+  (( i < n )) || fail "front matter not closed"
+  [[ -n "$T_TOOLSETS" ]] || fail "task has no toolsets (required)"
+  T_PROMPT=$(printf '%s\n' "${lines[@]:i+1}")
+  [[ "$T_PROMPT" =~ [^[:space:]] ]] || fail "task has no prompt"
+}
+
+# --- state.json --------------------------------------------------------------
+# write_state DIR key value ... : merge keys into DIR/state.json (atomic replace)
+write_state() {
+  local dir=$1; shift
+  python3 -I -c '
+import json, os, sys, re
+path = os.path.join(sys.argv[1], "state.json")
+try:
+    with open(path) as f: s = json.load(f)
+except FileNotFoundError:
+    s = {}
+a = sys.argv[2:]
+for k, v in zip(a[0::2], a[1::2]):
+    if v == "null": s[k] = None
+    elif k in ("tokens_in", "tokens_out", "exit_code") and re.fullmatch(r"-?[0-9]{1,15}", v): s[k] = int(v)
+    else: s[k] = v
+tmp = path + ".tmp"
+with open(tmp, "w") as f: json.dump(s, f, separators=(",", ":"))
+os.replace(tmp, path)' "$dir" "$@"
+}
+
+# --- runner (background) -----------------------------------------------------
+# WATCHDOG: runs inside the container (dash) as `sh -c "$WATCHDOG" agent-run SECS hermes-args...`.
+# It starts Hermes and, every 2 s, records each descendant as "pid starttime". Hermes runs
+# tool commands in their own session and they outlive it when it is killed, so neither
+# `timeout` (process group) nor killing `docker exec` would stop them. On timeout it sends
+# TERM, then KILL, to Hermes and every recorded process; after a normal exit it kills any
+# recorded process still alive (nothing a task starts may outlive its run). The start time
+# makes sure a reused PID is never hit. Exit code: Hermes's, or 124 on timeout.
+# shellcheck disable=SC2016  # expanded by the container's sh, not here
+WATCHDOG='
+secs=$1; shift
+rec=$(mktemp)
+hermes "$@" < /dev/null &
+h=$!
+info() { s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; s=${s##*) }; set -- $s; echo "$2 ${20}"; }
+scan() {
+  for d in /proc/[0-9]*; do
+    p=${d#/proc/}; i=$(info "$p") || continue; pp=${i% *}; st=${i#* }
+    if [ "$pp" = "$h" ] || grep -q "^$pp " "$rec"; then
+      grep -q "^$p $st\$" "$rec" || echo "$p $st" >> "$rec"
+    fi
+  done
+}
+kill_rec() {
+  n=0
+  while read -r p st; do
+    i=$(info "$p") && [ "${i#* }" = "$st" ] && kill "-$1" "$p" 2>/dev/null && n=$((n + 1))
+  done < "$rec"
+  echo "$n"
+}
+t=0
+while kill -0 "$h" 2>/dev/null; do
+  scan
+  if [ "$t" -ge "$secs" ]; then
+    echo "agent-run: timeout after ${secs}s, stopping Hermes and $(kill_rec TERM) tool process(es)" >&2
+    kill -TERM "$h" 2>/dev/null; sleep 10
+    kill_rec KILL >/dev/null; kill -KILL "$h" 2>/dev/null; wait "$h"
+    rm -f "$rec"; exit 124
+  fi
+  sleep 2; t=$((t + 2))
+done
+wait "$h"; rc=$?
+echo "agent-run: killed $(kill_rec KILL) leftover tool process(es)" >&2
+rm -f "$rec"; exit "$rc"
+'
+
+# Started by `start` with the lock on fd 9; holds it until the run is over.
+runner() {
+  local id=$1 dir="$RUNS_DIR/$1" data usage rc state summary prompt
+  local -a args
+  # shellcheck source=/dev/null
+  . "$dir/task.env"     # RUN_TASK RUN_TOOLSETS RUN_TIMEOUT_MIN RUN_MODEL (written by start)
+  prompt=$(cat "$dir/prompt.md")
+  data=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/opt/data"}}{{.Source}}{{end}}{{end}}' "$CONTAINER" 2>/dev/null || true)
+  args=(-z "$prompt" -t "$RUN_TOOLSETS" --usage-file "/opt/data/agent-runs/$id.json")
+  [[ -n "$RUN_MODEL" ]] && args+=(-m "$RUN_MODEL")
+  local secs=$((RUN_TIMEOUT_MIN * 60))
+
+  rc=0
+  if [[ -z "$data" ]]; then
+    echo "agent-run: container $CONTAINER not running" > "$dir/log"; rc=125
+  else
+    mkdir -p "$data/agent-runs"
+    # The timeout is enforced inside the container by WATCHDOG; the host-side timeout is
+    # only a backstop in case docker exec itself hangs.
+    timeout -k 30 $((secs + 120)) \
+      docker exec -w /work "$CONTAINER" sh -c "$WATCHDOG" agent-run "$secs" "${args[@]}" \
+      < /dev/null > "$dir/result.md" 2> "$dir/log" || rc=$?
+  fi
+  if (( $(stat -c %s "$dir/result.md" 2>/dev/null || echo 0) > RESULT_CAP )); then
+    truncate -s "$RESULT_CAP" "$dir/result.md"
+  fi
+  usage="$dir/usage.json"
+  if [[ -n "$data" && -f "$data/agent-runs/$id.json" ]]; then
+    mv "$data/agent-runs/$id.json" "$usage"
+  fi
+
+  case $rc in
+    0)       state="done" ;;
+    124|137) state=timeout ;;
+    *)       state=failed ;;
+  esac
+  summary=$(python3 -I -c '
+import json, sys
+state, rc, mins, result, usage = sys.argv[1:6]
+u = {}
+try:
+    with open(usage) as f: u = json.load(f)
+except Exception:
+    pass
+try:
+    with open(result, errors="replace") as f:
+        first = next((l.strip() for l in f if l.strip()), "")
+except Exception:
+    first = ""
+if state == "done":
+    s = first
+elif state == "timeout":
+    s = "timed out after %s min" % mins
+else:
+    s = "exit %s" % rc
+    if u.get("turn_exit_reason"): s += ": " + u["turn_exit_reason"]
+    elif first: s += ": " + first
+print(s[:300])
+print(u.get("input_tokens", "null")); print(u.get("output_tokens", "null")); print(u.get("model") or "null")
+' "$state" "$rc" "$RUN_TIMEOUT_MIN" "$dir/result.md" "$usage")
+  local s tin tout model
+  { read -r s; read -r tin; read -r tout; read -r model; } <<< "$summary"
+  write_state "$dir" state "$state" finished "$(now)" exit_code "$rc" summary "$s" \
+    tokens_in "$tin" tokens_out "$tout" model "$model"
+}
+
+# --- verbs -------------------------------------------------------------------
+cmd_start() {
+  local task=$1 id dir old
+  [[ "$task" =~ $TASK_RE ]] || fail "invalid task name"
+  [[ -f "$TASKS_DIR/$task.md" ]] || fail "unknown task"
+  parse_task "$TASKS_DIR/$task.md"
+  mkdir -p "$RUNS_DIR"
+  exec 9> "$RUNS_DIR/.lock"
+  if ! flock -n 9; then json state busy; exit 0; fi
+
+  id="$(date -u +%Y%m%d-%H%M%S)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
+  dir="$RUNS_DIR/$id"
+  mkdir "$dir"
+  printf '%s\n' "$T_PROMPT" > "$dir/prompt.md"
+  printf 'RUN_TASK=%q\nRUN_TOOLSETS=%q\nRUN_TIMEOUT_MIN=%q\nRUN_MODEL=%q\n' \
+    "$task" "$T_TOOLSETS" "$T_TIMEOUT_MIN" "$T_MODEL" > "$dir/task.env"
+  write_state "$dir" run_id "$id" task "$task" state running started "$(now)" finished null \
+    summary null tokens_in null tokens_out null model "${T_MODEL:-null}"
+
+  # keep the newest KEEP_RUNS run folders
+  while IFS= read -r old; do
+    [[ "$old" =~ $RUN_ID_RE ]] && rm -rf -- "${RUNS_DIR:?}/$old"
+  done < <(find "$RUNS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | tail -n +$((KEEP_RUNS + 1)))
+
+  # Detach: new session, no ties to the SSH channel; fd 9 (the lock) goes with the runner.
+  setsid "$(readlink -f "$0")" __runner "$id" < /dev/null > /dev/null 2>&1 &
+  json run_id "$id" state started
+}
+
+cmd_status() {
+  local id=$1 dir
+  [[ "$id" =~ $RUN_ID_RE ]] || fail "invalid run_id"
+  dir="$RUNS_DIR/$id"
+  [[ -f "$dir/state.json" ]] || fail "unknown run_id" 1
+  # A run still marked running while nobody holds the lock lost its runner (reboot, kill).
+  if grep -q '"state":"running"' "$dir/state.json"; then
+    exec 9> "$RUNS_DIR/.lock"
+    if flock -n 9; then
+      write_state "$dir" state failed finished "$(now)" summary "runner lost (VM restart or killed)"
+    fi
+    exec 9>&-
+  fi
+  python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+keys = ["run_id", "task", "state", "started", "finished", "summary", "tokens_in", "tokens_out", "model"]
+print(json.dumps({k: s.get(k) for k in keys}, separators=(",", ":")))' "$dir/state.json"
+}
+
+cmd_result() {
+  local id=$1 dir
+  [[ "$id" =~ $RUN_ID_RE ]] || fail "invalid run_id"
+  dir="$RUNS_DIR/$id"
+  [[ -f "$dir/state.json" ]] || fail "unknown run_id" 1
+  grep -q '"state":"running"' "$dir/state.json" && fail "run still running" 1
+  head -c "$RESULT_CAP" "$dir/result.md" 2>/dev/null || true
+}
+
+# --- main --------------------------------------------------------------------
+(( EUID != 0 )) || fail "refusing to run as root"
+
+# Internal: the detached runner (argv only; an SSH client cannot pass arguments).
+if [[ "${1:-}" == "__runner" && $# -eq 2 ]]; then
+  [[ "$2" =~ $RUN_ID_RE && -f "$RUNS_DIR/$2/task.env" ]] || exit 2
+  runner "$2"
+  exit 0
+fi
+(( $# == 0 )) || fail "no arguments accepted"
+
+cmd=${SSH_ORIGINAL_COMMAND:-}
+# One verb, at most one argument, plain characters only.
+(( ${#cmd} <= 80 )) || fail "command too long"
+[[ "$cmd" =~ ^([a-z]+)(\ ([A-Za-z0-9-]+))?$ ]] || fail "rejected command"
+verb=${BASH_REMATCH[1]} arg=${BASH_REMATCH[3]:-}
+
+case "$verb" in
+  ping)   [[ -z "$arg" ]] || fail "ping takes no argument"; json ok true host agents ;;
+  start)  [[ -n "$arg" ]] || fail "usage: start <task>";      cmd_start "$arg" ;;
+  status) [[ -n "$arg" ]] || fail "usage: status <run_id>";   cmd_status "$arg" ;;
+  result) [[ -n "$arg" ]] || fail "usage: result <run_id>";   cmd_result "$arg" ;;
+  *)      fail "unknown verb" ;;
+esac

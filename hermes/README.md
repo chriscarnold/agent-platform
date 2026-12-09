@@ -9,7 +9,7 @@ Claude subscription login.
 |---|---|
 | Image | `nousresearch/hermes-agent:v0.23.6`, pinned by digest in `compose.yaml` |
 | Main model | `mistral-large-4-0` (Mistral Large 4) |
-| Side tasks | `mistral-small-4-0-26-03` (Mistral Small 4): titles, context compression, approval checks |
+| Side tasks | `mistral-small-2603` (Mistral Small 4): titles, context compression, approval checks |
 | Memory | built-in only (`data/memories/MEMORY.md`, `USER.md`); Honcho deferred |
 | Network | no published ports; no messaging gateway (APB-37); webhook adapter off (APB-36) |
 | Limits | `mem_limit: 2g`, `cpus: 2` |
