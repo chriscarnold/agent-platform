@@ -58,3 +58,12 @@ checks the code matches, and approves.
          hermes -z "Say hello in five words."
          ```
       Never use Google OAuth or the Claude subscription login in Hermes.
+- [ ] **agent-run (n8n SSH key)**, only with `--with-hermes` (details: agent-run/README.md):
+      1. In n8n on nucc, create an SSH credential with a new ed25519 key pair (the private
+         key stays in n8n). Copy its **public** key.
+      2. Add one line to `~/.ssh/authorized_keys` with an editor, options exactly as shown:
+         ```
+         restrict,command="/usr/local/bin/agent-run",from="192.168.1.143" ssh-ed25519 <public-key> n8n-agents
+         ```
+      3. Check: `./bootstrap.sh --with-hermes` prints `ok n8n key in authorized_keys`, and an
+         n8n SSH node with command `ping` returns `{"ok":true,"host":"agents"}`.

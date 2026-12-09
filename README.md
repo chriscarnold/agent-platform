@@ -19,6 +19,7 @@ What `bootstrap.sh` installs, at pinned versions (variables at the top of the sc
 | agents-health | script in `/usr/local/sbin`, systemd service + hourly timer |
 | Antigravity CLI (`agy`) | optional, `--with-agy`; latest only; needs CPU flag `pclmulqdq` (Proxmox CPU type `host`) |
 | Hermes Agent (Mistral) | optional, `--with-hermes`; Docker image pinned by digest, `hermes` wrapper; see [hermes/README.md](hermes/README.md) |
+| agent-run (n8n → Hermes) | with `--with-hermes`; `/usr/local/bin/agent-run` (SSH forced command for the n8n key) and root-owned task files in `/usr/local/share/agent-run/tasks/`; runs in `~/runs`. See [agent-run/README.md](agent-run/README.md) |
 
 Gemini CLI is dropped (no paid API key); bootstrap removes it if present but leaves `~/.gemini`,
 which `agy` also uses. Hermes uses Mistral (API key, never Google or Claude OAuth).
@@ -124,4 +125,5 @@ journalctl -u agents-health.service -n 20
   healthchecks.io ping URLs). It prints file and line, never the matched text.
 - `git config core.hooksPath scripts/hooks` runs it on every commit.
 - CI (`.github/workflows/ci.yml`) runs shellcheck on every `.sh` file and the leak check.
+- `scripts/test-agent-run.sh` tests `agent-run` locally (fake Docker and Hermes; no SSH).
 - Changes go through a PR; nothing lands on `main` without review.

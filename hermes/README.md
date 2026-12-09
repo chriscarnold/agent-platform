@@ -11,7 +11,8 @@ Claude subscription login.
 | Main model | `mistral-large-4-0` (Mistral Large 4) |
 | Side tasks | `mistral-small-2603` (Mistral Small 4): titles, context compression, approval checks |
 | Memory | built-in only (`data/memories/MEMORY.md`, `USER.md`); Honcho deferred |
-| Network | no published ports; no messaging gateway (APB-37); webhook adapter off (APB-36) |
+| Network | no published ports; no messaging gateway (APB-37); webhook adapter off |
+| Headless runs | n8n starts predefined tasks over SSH through `agent-run` (APB-36), no terminal/code tools: [../agent-run/README.md](../agent-run/README.md) |
 | Limits | `mem_limit: 2g`, `cpus: 2` |
 
 ## Files
@@ -101,9 +102,19 @@ migrated, restore it from `data/backups/`.
 After an update, check that it didn't add a new default plugin (`hermes plugins list`, or
 `git diff --no-index config.yaml data/config.yaml`).
 
-## Webhook adapter (APB-36, not enabled)
+## n8n runs (agent-run, APB-36)
 
-Hermes can take events over HTTP. To switch it on later:
+n8n on nucc does not call Hermes over HTTP. It connects over SSH with a key that can only run
+`/usr/local/bin/agent-run`, which starts a predefined task (`agent-run/tasks/*.md`) with
+`docker exec hermes hermes -z ... -t <toolsets>`, one run at a time. Tasks may not use the
+`terminal` or `code_execution` toolsets. Details: [../agent-run/README.md](../agent-run/README.md).
+Don't restart the container while a run is going: the run is lost (`status` reports
+`runner lost`).
+
+## Webhook adapter (not enabled)
+
+APB-36 chose SSH + `agent-run` instead (no port, no shared secret). Hermes can also take
+events over HTTP; to switch it on later:
 
 1. Add to `hermes/.env`: `WEBHOOK_ENABLED=true`, `WEBHOOK_PORT=8644` and a long random
    `WEBHOOK_SECRET=` (from Vaultwarden; never in git).
