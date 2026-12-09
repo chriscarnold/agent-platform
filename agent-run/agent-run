@@ -133,7 +133,8 @@ os.replace(tmp, path)' "$dir" "$@"
 # `timeout` (process group) nor killing `docker exec` would stop them. On timeout it sends
 # TERM, then KILL, to Hermes and every recorded process; after a normal exit it kills any
 # recorded process still alive (nothing a task starts may outlive its run). The start time
-# makes sure a reused PID is never hit. Exit code: Hermes's, or 124 on timeout.
+# makes sure a reused PID is never hit, as a target or as a parent (a process whose parent
+# merely reuses a recorded PID is not recorded). Exit code: Hermes's, or 124 on timeout.
 # shellcheck disable=SC2016  # expanded by the container's sh, not here
 WATCHDOG='
 secs=$1; shift
@@ -144,7 +145,7 @@ info() { s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; s=${s##*) }; set -- $
 scan() {
   for d in /proc/[0-9]*; do
     p=${d#/proc/}; i=$(info "$p") || continue; pp=${i% *}; st=${i#* }
-    if [ "$pp" = "$h" ] || grep -q "^$pp " "$rec"; then
+    if [ "$pp" = "$h" ] || { pi=$(info "$pp") && grep -q "^$pp ${pi#* }\$" "$rec"; }; then
       grep -q "^$p $st\$" "$rec" || echo "$p $st" >> "$rec"
     fi
   done
