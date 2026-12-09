@@ -26,14 +26,15 @@ DEFAULT_TIMEOUT_MIN=30
 MAX_TIMEOUT_MIN=240
 CONTAINER=hermes
 MODELS=(mistral-large-4-0 mistral-small-2603)
-# DENIED_TOOLSETS (APB-36 option 1, approved by Jon 2026-12-09): toolsets that let Hermes start
-# processes (shell commands, Python runs, background jobs). Such processes can outlive a run
-# that timed out, so a task started through agent-run may not list any of these; it is refused
-# (exit 2) before the lock is taken and before Hermes starts. WATCHDOG below is the backstop.
-# Entries are bash glob patterns. The first three are the policy; the rest are Hermes v0.23.6
-# names that expand to the same tools (terminal, process_manage, execute_code): the legacy
-# alias, the coding/debugging presets, "all" and the hermes-* platform bundles.
-DENIED_TOOLSETS=(terminal code_execution process terminal_tools coding debugging all 'hermes-*')
+# ALLOWED_TOOLSETS (APB-36, decided by Jon 2026-12-09): the only Hermes toolsets a task started
+# through agent-run may list. Fail closed: anything else is refused (exit 2) before the lock is
+# taken and before Hermes starts. Why: toolsets that let Hermes start processes (terminal,
+# code_execution and the presets and bundles that include them) can leave processes running
+# after a run times out, and a denylist has to track every new Hermes toolset; an allowlist
+# doesn't. Each of these was checked with Hermes v0.23.6's resolve_toolset: none expands to
+# terminal, process_manage, execute_code, cronjob, delegate_task, browser or computer_use tools.
+# Re-check on every Hermes upgrade (agent-run/README.md). WATCHDOG below is the backstop.
+ALLOWED_TOOLSETS=(file web search todo memory)
 # Local testing only: honoured when the call did not come in over SSH.
 if [[ -z "${SSH_CONNECTION:-}" && -n "${AGENT_RUN_TASKS:-}" ]]; then TASKS_DIR=$AGENT_RUN_TASKS; fi
 
@@ -56,7 +57,7 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # --- task files --------------------------------------------------------------
 # parse_task FILE: sets T_TOOLSETS, T_TIMEOUT_MIN, T_MODEL, T_PROMPT, or fails (exit 2)
 parse_task() {
-  local file=$1 i n key val ts t d models_ok m
+  local file=$1 i n key val ts t a allowed models_ok m
   local -a lines parts
   T_TOOLSETS="" T_TIMEOUT_MIN=$DEFAULT_TIMEOUT_MIN T_MODEL="" T_PROMPT=""
   (( $(stat -c %s "$file") <= 16384 )) || fail "task file too large"
@@ -78,10 +79,9 @@ parse_task() {
           t=${t//[[:space:]]/}
           [[ -z "$t" ]] && continue
           [[ "$t" =~ ^[a-z][a-z0-9_-]{0,30}$ ]] || fail "bad toolset name"
-          for d in "${DENIED_TOOLSETS[@]}"; do
-            # shellcheck disable=SC2053  # $d is a glob pattern on purpose
-            if [[ "$t" == $d ]]; then fail "toolset not allowed for agent-run: $t"; fi
-          done
+          allowed=0
+          for a in "${ALLOWED_TOOLSETS[@]}"; do if [[ "$t" == "$a" ]]; then allowed=1; fi; done
+          (( allowed )) || fail "toolset not allowed for agent-run: $t"
           ts+="${ts:+,}$t"
         done
         T_TOOLSETS=$ts ;;

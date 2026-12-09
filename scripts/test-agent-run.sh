@@ -5,7 +5,7 @@
 # real one), AGENT_RUN_TASKS pointing at test task files, and fake `docker` and `hermes`
 # commands first on PATH. The fake docker runs agent-run's WATCHDOG with the host's /bin/sh,
 # so the watchdog's timeout and leftover-process handling are tested too.
-# Takes about 90 s (the timeout test waits for timeout_minutes: 1).
+# Takes about 110 s (the timeout test waits for timeout_minutes: 1).
 #
 #   scripts/test-agent-run.sh            # all tests
 #   scripts/test-agent-run.sh --quick    # skip the slow timeout test
@@ -138,21 +138,35 @@ ar "start noprompt"; check "empty prompt" 'refused' refused_clean "task has no p
 head -c 20000 /dev/zero | tr '\0' a > "$T/tasks/big.md"
 ar "start big";   check "task file > 16 KiB" 'refused' refused_clean "task file too large"
 
-# --- option 1: toolset denylist ----------------------------------------------
-for ts in terminal code_execution process terminal_tools coding debugging all hermes-cli hermes-cron; do
-  task "deny-${ts//_/-}" "toolsets: [$ts]"     # task names may not contain _
-  ar "start deny-${ts//_/-}"
-  check "denied: $ts" "refused, exit 2, no lock/run" refused_clean "toolset not allowed for agent-run: $ts"
+# --- toolset allowlist: everything not listed is refused ---------------------
+# Jon's decisions (cronjob ... mcp-*), the process-starting toolsets, presets/bundles that
+# include them (coding, all, hermes-cli), a plugin toolset and a name Hermes doesn't have.
+n=0
+for ts in cronjob delegation browser computer_use clarify mcp-filesystem \
+          terminal code_execution process coding all hermes-cli \
+          hermes-mobile-app-connector nosuchtoolset; do
+  n=$((n + 1)); task "deny-$n" "toolsets: [$ts]"     # task names may not contain _
+  ar "start deny-$n"
+  check "refused: $ts" "refused, exit 2, no lock/run" refused_clean "toolset not allowed for agent-run: $ts"
 done
 task mix "toolsets: [file, web, terminal]"
 ar "start mix"; check "mix file,web,terminal" 'refused (names terminal)' refused_clean "toolset not allowed for agent-run: terminal"
-task mix2 "toolsets: [code_execution, file]"
-ar "start mix2"; check "mix code_execution,file" 'refused (names code_execution)' refused_clean "not allowed for agent-run: code_execution"
+task mix2 "toolsets: [cronjob, file]"
+ar "start mix2"; check "mix cronjob,file" 'refused (names cronjob)' refused_clean "not allowed for agent-run: cronjob"
 check "refusal is one line of JSON" 'single-line JSON' one_json_line
+
+# each allowed toolset on its own is accepted and runs (fake Hermes)
+for ts in file web search todo memory; do
+  task "allow-$ts" "toolsets: [$ts]"
+  ar "start allow-$ts"; check "allowed: $ts" 'started' has '"state":"started"' 0
+  id=$(run_id); wait_state "$id" 20 || true
+  check "  ...done" 'state done' has '"state":"done"' 0
+  check "  ...toolsets passed on" "-t $ts" toolsets_passed "$id" "$ts"
+done
 
 # --- allowed toolsets: real run with the fake Hermes -------------------------
 task ok "description: allowed toolsets" "toolsets: [file, web, todo, memory]" "model: mistral-small-2603"
-ar "start ok"; check "allowed file,web,todo,memory" 'started' has '"state":"started"' 0
+ar "start ok"; check "allowed file,web,todo,memory together" 'started' has '"state":"started"' 0
 id=$(run_id); wait_state "$id" 20 || true
 check "  ...status done" 'done, tokens, model' has '"state":"done"' 0
 check "  ...usage parsed" 'tokens_in 11' has '"tokens_in":11,"tokens_out":2,"model":"fake-model"' 0

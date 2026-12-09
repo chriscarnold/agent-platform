@@ -80,36 +80,62 @@ Front matter between two `---` lines, then the prompt (must not be empty). Keys:
 | Key | Required | Meaning |
 |---|---|---|
 | `description` | no | free text for people; not sent to Hermes |
-| `toolsets` | **yes** | Hermes toolsets, `[a, b]` or `a, b`; passed as `hermes -t`. See the denylist below |
+| `toolsets` | **yes** | Hermes toolsets, `[a, b]` or `a, b`; passed as `hermes -t`. Only the allowlist below |
 | `timeout_minutes` | no | 1–240, default 30 |
 | `model` | no | one of the allowlist `MODELS` in the script: `mistral-large-4-0`, `mistral-small-2603`. Without it Hermes uses its default, `mistral-large-4-0` |
 
 Any other key, a file over 16 KiB, a missing or unclosed front matter block or an empty
 prompt is refused (exit 2). Task files are checked on every `start`, before the lock is taken.
 
-### Toolset denylist (option 1)
+### Toolset allowlist
 
-A task may **not** use a toolset that lets Hermes start processes. `DENIED_TOOLSETS` at the
-top of the script lists them:
+A task may list **only** these toolsets (`ALLOWED_TOOLSETS` at the top of the script). Anything
+else, including names Hermes doesn't have, fails with
+`{"error":"toolset not allowed for agent-run: <name>"}`, exit 2, before the lock is taken and
+before Hermes starts.
 
-| Denied | Why |
+| Allowed | Expands to (Hermes v0.23.6, `resolve_toolset`) |
 |---|---|
-| `terminal`, `code_execution`, `process` | the policy: shell commands, Python runs, background process tools |
-| `terminal_tools`, `coding`, `debugging`, `all`, `hermes-*` | Hermes v0.23.6 names that expand to the same tools (`terminal`, `process_manage`, `execute_code`): a legacy alias, presets, everything, the platform bundles |
+| `file` | `patch`, `read_file`, `search_files`, `write_file` |
+| `web` | `web_extract`, `web_search` |
+| `search` | `web_search` |
+| `todo` | `todo_list` |
+| `memory` | `memory` |
 
-**Why:** a command started by Hermes's terminal tool runs in its own session and can keep
-running after Hermes is stopped on a timeout. Rather than relying only on cleaning up after
-the fact, tasks run through agent-run don't get those tools at all (decision 2026-12-09, Jon).
-A task that lists one fails with `{"error":"toolset not allowed for agent-run: <name>"}`,
-exit 2, before the lock is taken and before Hermes starts.
+**Why an allowlist:** a command started by Hermes's terminal tool runs in its own session and
+can keep running after Hermes is stopped on a timeout, so tasks run through agent-run don't
+get process-starting tools at all (decision 2026-12-09, Jon). Hermes has many names that
+expand to those tools (`terminal`, `code_execution`, the `coding`/`debugging` presets, `all`,
+every `hermes-*` platform bundle), and upgrades add more. A denylist would have to keep up; an
+allowlist fails closed.
+
+Not allowed, by decision (Jon, 2026-12-09):
+
+| Toolset | Why not |
+|---|---|
+| `terminal`, `code_execution` (and presets/bundles that include them) | start processes that can outlive a timed-out run |
+| `cronjob` | n8n is the only scheduler (Hermes cron jobs would run in the gateway, outside agent-run) |
+| `delegation` | subagents; revisit under E9 |
+| `browser` | revisit when a task needs real pages |
+| `computer_use` | no desktop |
+| `clarify` | nobody answers in a headless run |
+| `mcp-*` and plugin toolsets | unknown tools; add a reviewed name to the allowlist if one is ever needed |
 
 **Backstop:** the `WATCHDOG` (inside the container) still records every process Hermes starts
 and kills any that is left after the run or on a timeout (TERM, 10 s, KILL). It never touches
 processes that aren't descendants of that run's Hermes, so the gateway is left alone.
 
-When Hermes is upgraded, re-check the list: `docker exec -u hermes hermes ...` and look in
-`/opt/hermes/tools/toolsets.py` for any new toolset that includes `terminal`,
-`process_manage` or `execute_code`.
+When Hermes is upgraded, re-check what the allowed names expand to (read-only, no restart):
+
+```bash
+docker exec -u hermes hermes sh -c 'cd /opt/hermes && .venv/bin/python -I -c "
+import sys; sys.path.insert(0, \".\")
+from tools import toolsets as T
+for n in [\"file\", \"web\", \"search\", \"todo\", \"memory\"]: print(n, sorted(T.resolve_toolset(n)))"'
+```
+
+None may include `terminal`, `process_manage`, `execute_code`, `cronjob_manage`,
+`delegate_task`, `browser_*` or `computer_use`.
 
 ## One run at a time
 
@@ -133,8 +159,8 @@ in case `docker exec` itself hangs.
 
 ## Add a new task
 
-1. Write `agent-run/tasks/<name>.md` on a branch. Use only the toolsets it needs; none from
-   the denylist. Keep the prompt self-contained: it is all Hermes gets.
+1. Write `agent-run/tasks/<name>.md` on a branch. Use only the toolsets it needs, from the
+   allowlist. Keep the prompt self-contained: it is all Hermes gets.
 2. Try it locally without SSH (runs real Hermes, writes to `~/runs`):
    ```bash
    AGENT_RUN_TASKS=$PWD/agent-run/tasks SSH_ORIGINAL_COMMAND="start <name>" agent-run/agent-run
@@ -147,10 +173,10 @@ in case `docker exec` itself hangs.
 
 ## Tests
 
-`scripts/test-agent-run.sh` (about 100 s; `--quick` skips the timeout test) runs the script
+`scripts/test-agent-run.sh` (about 110 s; `--quick` skips the timeout test) runs the script
 with a temporary `HOME`, test task files via `AGENT_RUN_TASKS`, and fake `docker` and
 `hermes` commands, so it never starts real Hermes or touches `~/runs`. It covers input
-checks, task-file checks, the denylist, busy, leftover-process cleanup and timeout.
+checks, task-file checks, the allowlist, busy, leftover-process cleanup and timeout.
 
 ## n8n side
 

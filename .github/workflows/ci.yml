@@ -13,10 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: shellcheck all .sh files and the pre-commit hook
+      - name: shellcheck all .sh files, the pre-commit hook and agent-run
         run: |
           shellcheck --version
-          git ls-files -z '*.sh' scripts/hooks/pre-commit | xargs -0 shellcheck
+          git ls-files -z '*.sh' scripts/hooks/pre-commit agent-run/agent-run | xargs -0 shellcheck
 
   leak-check:
     runs-on: ubuntu-latest

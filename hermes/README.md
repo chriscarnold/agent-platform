@@ -12,7 +12,7 @@ Claude subscription login.
 | Side tasks | `mistral-small-2603` (Mistral Small 4): titles, context compression, approval checks |
 | Memory | built-in only (`data/memories/MEMORY.md`, `USER.md`); Honcho deferred |
 | Network | no published ports; no messaging gateway (APB-37); webhook adapter off |
-| Headless runs | n8n starts predefined tasks over SSH through `agent-run` (APB-36), no terminal/code tools: [../agent-run/README.md](../agent-run/README.md) |
+| Headless runs | n8n starts predefined tasks over SSH through `agent-run` (APB-36), allowlisted toolsets only: [../agent-run/README.md](../agent-run/README.md) |
 | Limits | `mem_limit: 2g`, `cpus: 2` |
 
 ## Files
@@ -106,8 +106,8 @@ After an update, check that it didn't add a new default plugin (`hermes plugins 
 
 n8n on nucc does not call Hermes over HTTP. It connects over SSH with a key that can only run
 `/usr/local/bin/agent-run`, which starts a predefined task (`agent-run/tasks/*.md`) with
-`docker exec hermes hermes -z ... -t <toolsets>`, one run at a time. Tasks may not use the
-`terminal` or `code_execution` toolsets. Details: [../agent-run/README.md](../agent-run/README.md).
+`docker exec hermes hermes -z ... -t <toolsets>`, one run at a time. Tasks may use only the
+`file`, `web`, `search`, `todo` and `memory` toolsets. Details: [../agent-run/README.md](../agent-run/README.md).
 Don't restart the container while a run is going: the run is lost (`status` reports
 `runner lost`).
 
