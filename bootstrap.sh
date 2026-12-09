@@ -474,6 +474,45 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+section "agent-run (n8n entry point over SSH, APB-36)"
+# Script and task files are root-owned so nothing running as chris (or Hermes in /work)
+# can change what n8n is allowed to start. Runs go to ~/runs. See agent-run/README.md.
+AR_DIR="$REPO_DIR/agent-run"
+AR_TASKS=/usr/local/share/agent-run/tasks
+AR_KEY_PREFIX='restrict,command="/usr/local/bin/agent-run",from="192.168.1.143" ssh-ed25519 '
+if (( WITH_HERMES )); then
+  install_root_file "$AR_DIR/agent-run" /usr/local/bin/agent-run 755 || true
+  if sudo test -d "$AR_TASKS"; then
+    ok "$AR_TASKS/"
+  else
+    change "mkdir $AR_TASKS"
+    run sudo install -d -o root -g root -m 755 /usr/local/share/agent-run "$AR_TASKS"
+  fi
+  for f in "$AR_DIR"/tasks/*.md; do
+    install_root_file "$f" "$AR_TASKS/$(basename "$f")" 644 || true
+  done
+  for f in "$AR_TASKS"/*.md; do
+    if [[ -e "$f" && ! -e "$AR_DIR/tasks/$(basename "$f")" ]]; then
+      warn "$f is not in the repo (remove it, or add it to agent-run/tasks/)"
+    fi
+  done
+  if [[ -d "$HOME/runs" ]]; then ok "$HOME/runs/"; else change "mkdir ~/runs"; run install -d -m 700 "$HOME/runs"; fi
+  # The key line is checked, never written: it is added by hand (LOGINS.md, agent-run).
+  ak="$HOME/.ssh/authorized_keys"
+  n_ok=$(grep -c -F "$AR_KEY_PREFIX" "$ak" 2>/dev/null || true)
+  n_tag=$(grep -c 'n8n-agents' "$ak" 2>/dev/null || true)
+  if (( n_ok == 1 && n_tag == 1 )); then
+    ok "n8n key in authorized_keys (restricted to agent-run, from nucc only)"
+  elif (( n_tag > n_ok )); then
+    warn "an n8n-agents key in $ak lacks the exact restrict/command/from options: fix it now (LOGINS.md)"
+  else
+    warn "n8n key missing from $ak (LOGINS.md, agent-run)"
+  fi
+else
+  ok "skipped (use --with-hermes)"
+fi
+
+# ---------------------------------------------------------------------------
 section "agents-health heartbeat"
 units_changed=0
 install_root_file "$REPO_DIR/health/agents-health.sh" /usr/local/sbin/agents-health.sh 755 || true

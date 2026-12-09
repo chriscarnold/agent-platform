@@ -15,17 +15,18 @@ model:
   provider: custom:mistral
 
 # Side tasks on the cheaper Mistral Small 4 (v26.03, function calling, 256K context).
+# API id is mistral-small-2603 (docs.mistral.ai/models); "mistral-small-4-0-26-03" is only the docs page name and the API rejects it.
 # Delegation (subagents) is left on "auto", which inherits the main model.
 auxiliary:
   title_generation:
     provider: mistral
-    model: mistral-small-4-0-26-03
+    model: mistral-small-2603
   compression:
     provider: mistral
-    model: mistral-small-4-0-26-03
+    model: mistral-small-2603
   approval:
     provider: mistral
-    model: mistral-small-4-0-26-03
+    model: mistral-small-2603
 
 # Built-in memory only (MEMORY.md / USER.md in data/memories). No external memory
 # provider: Honcho is deferred.
@@ -41,3 +42,8 @@ plugins:
     - hermes-mobile-app-connector
 _default_plugins_installed:
   - hermes-mobile-app-connector
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+    offer_version: 2

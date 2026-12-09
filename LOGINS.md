@@ -58,3 +58,18 @@ checks the code matches, and approves.
          hermes -z "Say hello in five words."
          ```
       Never use Google OAuth or the Claude subscription login in Hermes.
+- [ ] **agent-run (n8n SSH key)**, only with `--with-hermes` (details: agent-run/README.md):
+      1. n8n's SSH credential doesn't generate keys, so make the pair on the laptop:
+         ```bash
+         ssh-keygen -t ed25519 -N '' -C n8n-agents -f ./n8n-agents
+         ```
+         Paste the **private** key (`n8n-agents`) into the n8n SSH credential (Private Key).
+         Save it in Vaultwarden as an **SSH key** item, not a password field, so the line
+         breaks survive. Then delete the local private key: `shred -u ./n8n-agents`.
+         The public key (`n8n-agents.pub`) goes into `authorized_keys` in step 2.
+      2. Add one line to `~/.ssh/authorized_keys` with an editor, options exactly as shown:
+         ```
+         restrict,command="/usr/local/bin/agent-run",from="192.168.1.143" ssh-ed25519 <public-key> n8n-agents
+         ```
+      3. Check: `./bootstrap.sh --with-hermes` prints `ok n8n key in authorized_keys`, and an
+         n8n SSH node with command `ping` returns `{"ok":true,"host":"agents"}`.
