@@ -21,11 +21,18 @@ Claude subscription login.
 |---|---|---|
 | `compose.yaml` | the container | yes |
 | `config.yaml` | Hermes config (provider, models, memory). Seeded once into `data/` | yes |
-| `AGENTS.md` | Hermes's project context; bootstrap copies it to `~/work/AGENTS.md` | yes |
 | `hermes` | wrapper, installed as `~/.local/bin/hermes` | yes |
 | `.env.example` | variable names only | yes |
 | `.env` | `MISTRAL_API_KEY=...`, mode 600 | **no** (gitignored) |
 | `data/` | everything Hermes keeps: live `config.yaml`, `sessions/`, `memories/`, `skills/`, `logs/`, `state.db` | **no** (gitignored) |
+
+Hermes's project context is `~/work/AGENTS.md`, the shared rules every agent in `~/work`
+reads. Its source is [`../workspace/AGENTS.md`](../workspace/AGENTS.md); bootstrap installs it
+with or without `--with-hermes`. It carries no agent identity: Hermes's own persona is
+`data/SOUL.md`.
+
+**agy fails with "Model unavailable" if a loaded AGENTS.md claims another agent's identity;
+keep `~/work/AGENTS.md` neutral.**
 
 The container sees only two host folders: `hermes/data` as `/opt/data`, and `~/work` as
 `/work`. Never mount the Docker socket, `$HOME` or `~/.ssh` into it.

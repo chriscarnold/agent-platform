@@ -17,6 +17,7 @@ What `bootstrap.sh` installs, at pinned versions (variables at the top of the sc
 | Playwright + Chromium, Firefox, WebKit | global npm, `playwright install-deps`, `playwright install` |
 | Docker Engine + buildx + compose | `download.docker.com` apt repo, DNS pin in `/etc/docker/daemon.json` |
 | agents-health | script in `/usr/local/sbin`, systemd service + hourly timer |
+| `~/work/AGENTS.md` | always; copied from [workspace/AGENTS.md](workspace/AGENTS.md). Shared rules for every agent started in `~/work`; no agent identity in it (agy fails with "Model unavailable" otherwise) |
 | Antigravity CLI (`agy`) | optional, `--with-agy`; latest only; needs CPU flag `pclmulqdq` (Proxmox CPU type `host`) |
 | Hermes Agent (Mistral) | optional, `--with-hermes`; Docker image pinned by digest, `hermes` wrapper; see [hermes/README.md](hermes/README.md) |
 | agent-run (n8n → Hermes) | with `--with-hermes`; `/usr/local/bin/agent-run` (SSH forced command for the n8n key) and root-owned task files in `/usr/local/share/agent-run/tasks/`; runs in `~/runs`; `start <task> --from <run_id>` hands one run's result to the next (APB-84). See [agent-run/README.md](agent-run/README.md) |

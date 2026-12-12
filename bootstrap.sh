@@ -125,6 +125,17 @@ install_root_file() {
   return 0
 }
 
+# install_user_file SRC DEST MODE : copy as the current user if missing or different
+install_user_file() {
+  local src=$1 dest=$2 mode=$3
+  if [[ -f "$dest" ]] && cmp -s "$src" "$dest" && [[ "$(stat -c '%a' "$dest")" == "$mode" ]]; then
+    ok "$dest"
+  else
+    change "install $dest"
+    run install -D -m "$mode" "$src" "$dest"
+  fi
+}
+
 # ---------------------------------------------------------------------------
 section "preflight"
 if (( EUID == 0 )); then
@@ -371,6 +382,14 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+section "shared workspace (~/work)"
+# workspace/AGENTS.md is read by every agent started in ~/work, so it stays neutral:
+# no agent identity in it (agy fails with "Model unavailable" otherwise). See workspace/AGENTS.md.
+WORK_DIR="$HOME/work"
+if [[ -d "$WORK_DIR" ]]; then ok "$WORK_DIR/"; else change "mkdir $WORK_DIR"; run mkdir -p "$WORK_DIR"; fi
+install_user_file "$REPO_DIR/workspace/AGENTS.md" "$WORK_DIR/AGENTS.md" 644
+
+# ---------------------------------------------------------------------------
 section "Antigravity CLI (agy, optional)"
 if (( WITH_AGY )); then
   if ! grep -qw pclmulqdq /proc/cpuinfo; then
@@ -395,22 +414,10 @@ section "Hermes Agent (optional, Docker)"
 # Everything Hermes needs lives in $REPO_DIR/hermes; see hermes/README.md.
 # Never reads or prints the API key: it only checks that the variable has a value.
 HERMES_DIR="$REPO_DIR/hermes"
-HERMES_WORK="$HOME/work"
 if (( WITH_HERMES )); then
-  # user-owned files: copy SRC to DEST if missing or different
-  install_user_file() {
-    local src=$1 dest=$2 mode=$3
-    if [[ -f "$dest" ]] && cmp -s "$src" "$dest" && [[ "$(stat -c '%a' "$dest")" == "$mode" ]]; then
-      ok "$dest"
-    else
-      change "install $dest"
-      run install -D -m "$mode" "$src" "$dest"
-    fi
-  }
-  for d in "$HERMES_WORK" "$HERMES_DIR/data"; do
-    if [[ -d "$d" ]]; then ok "$d/"; else change "mkdir $d"; run mkdir -p "$d"; fi
-  done
-  install_user_file "$HERMES_DIR/AGENTS.md" "$HERMES_WORK/AGENTS.md" 644
+  # ~/work and its AGENTS.md come from the "shared workspace" section above
+  d="$HERMES_DIR/data"
+  if [[ -d "$d" ]]; then ok "$d/"; else change "mkdir $d"; run mkdir -p "$d"; fi
   install_user_file "$HERMES_DIR/hermes" "$LOCAL_BIN/hermes" 755
 
   # config.yaml: seed once; Hermes owns the live copy after that (model switches, migrations)
