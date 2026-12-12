@@ -43,10 +43,11 @@ MODELS=(mistral-large-4-0 mistral-small-2603)
 # Re-check on every Hermes upgrade (agent-run/README.md). WATCHDOG below is the backstop.
 # Every name must also be one Hermes's gateway accepts (it refuses unknown names, e.g. `none`):
 # re-check after every Hermes upgrade.
-# Not in one task (APB-84, Jon 2026-12-10): a toolset that brings in web text (web, search)
-# together with one that writes persistent state (file, memory). Web text can carry
-# instructions; file can write /opt/data (memories, skills, cron jobs; APB-86) and memory
-# changes later sessions.
+# Not in one task (APB-84, Jon 2026-12-10; extended APB-86): a source of untrusted text
+# (web, search, or input_from from an earlier run) together with a toolset that writes
+# persistent state (file, memory). Web text (directly or relayed through --from) can carry
+# instructions; file writes /work and can still read outside /work (accepted risk, APB-86),
+# and memory changes later sessions.
 ALLOWED_TOOLSETS=(file web search todo memory)
 WEB_TOOLSETS=(web search)
 PERSIST_TOOLSETS=(file memory)
@@ -131,12 +132,16 @@ parse_task() {
   (( i < n )) || fail "front matter not closed"
   [[ -n "$T_TOOLSETS" ]] || fail "task has no toolsets (required)"
   local w p
-  for w in "${WEB_TOOLSETS[@]}"; do
-    for p in "${PERSIST_TOOLSETS[@]}"; do
-      if [[ ",$T_TOOLSETS," == *",$w,"* && ",$T_TOOLSETS," == *",$p,"* ]]; then
+  for p in "${PERSIST_TOOLSETS[@]}"; do
+    [[ ",$T_TOOLSETS," == *",$p,"* ]] || continue
+    for w in "${WEB_TOOLSETS[@]}"; do
+      if [[ ",$T_TOOLSETS," == *",$w,"* ]]; then
         fail "toolsets $w and $p may not be combined (web text + persistent writes)"
       fi
     done
+    if [[ -n "$T_INPUT_FROM" ]]; then
+      fail "input_from and toolset $p may not be combined (web text + persistent writes)"
+    fi
   done
   T_PROMPT=$(printf '%s\n' "${lines[@]:i+1}")
   [[ "$T_PROMPT" =~ [^[:space:]] ]] || fail "task has no prompt"

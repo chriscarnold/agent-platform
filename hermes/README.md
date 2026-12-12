@@ -30,6 +30,15 @@ Claude subscription login.
 The container sees only two host folders: `hermes/data` as `/opt/data`, and `~/work` as
 `/work`. Never mount the Docker socket, `$HOME` or `~/.ssh` into it.
 
+**File tool write root (APB-86):** `compose.yaml` sets `HERMES_WRITE_SAFE_ROOT=/work`
+(overriding the image default `/opt/data`), so Hermes's `file` toolset (`write_file`, `patch`)
+can write only inside `/work` and cannot touch `/opt/data` (`memories/`, `skills/`, `cron/`,
+`kanban.db`, `.env`, `auth.json`). Hermes's own state writers (`state.db`, `memories/` via the
+`memory` tool, `sessions/`, `logs/`, usage files) bypass that guard and keep writing `/opt/data`.
+`file` reads outside `/work` (other than `.env` and credential stores) remain open — accepted
+risk, mitigated for headless runs by `agent-run` forbidding `file`/`memory` on any task with
+`web`, `search` or `input_from`.
+
 **Users:** the image's entrypoint must start as root (s6-overlay); it then runs every Hermes
 process as the `hermes` user with UID/GID 1000 (`PUID`/`PGID`), so `data/` and `~/work` stay
 owned by `chris`. Don't add `user:` to `compose.yaml`; that breaks the entrypoint.

@@ -19,6 +19,10 @@ services:
       PUID: "1000"
       PGID: "1000"
       TZ: Europe/London
+      # Confine agent file-tool writes (write_file, patch) to /work instead of the image's
+      # default /opt/data (APB-86). Hermes's own state writers (state.db, memories/ via the
+      # memory tool, sessions, logs, usage files) bypass this guard and still write /opt/data.
+      HERMES_WRITE_SAFE_ROOT: /work
     volumes:
       # Only these two. Never the Docker socket, $HOME or ~/.ssh.
       - ./data:/opt/data           # config.yaml, sessions, memories/, skills/, logs/ (gitignored)

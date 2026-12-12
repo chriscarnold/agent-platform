@@ -168,17 +168,21 @@ tests too.
 
 ### Web text never with persistent writes
 
-**Rule:** a task that takes in web text (`web`, `search`) may not also have a tool that
-writes persistent state (`file`, `memory`). Refused before the lock, exit 2:
-`{"error":"toolsets web and memory may not be combined (web text + persistent writes)"}`
-(naming the pair found).
+**Rule:** a task that takes in untrusted web text — directly (`web`, `search`) or relayed from
+an earlier run (`input_from`) — may not also have a tool that writes persistent state (`file`,
+`memory`). Refused before the lock, exit 2:
+`{"error":"toolsets web and memory may not be combined (web text + persistent writes)"}` or
+`{"error":"input_from and toolset file may not be combined (web text + persistent writes)"}`
+(naming the offending toolset).
 
-Why: text from a web page can carry instructions. `memory` writes Hermes's persistent memory,
-which shapes every later session. `file` is not confined to `/work`: it can read almost
-anything and write anywhere under `/opt/data`, including memories, skills and cron jobs
-(APB-86). Neither may ever sit in a session that also reads the web. `todo` (an in-memory
-list for the one session) may go with anything allowed. This rule stays even after APB-86 is
-fixed, for `memory` at least.
+Why: text from a web page (or an earlier run's answer that quotes web pages) can carry
+instructions. `memory` writes Hermes's persistent memory, which shapes every later session.
+`file` writes are confined to `/work` (`HERMES_WRITE_SAFE_ROOT=/work` in `hermes/compose.yaml`,
+APB-86), so it cannot modify `/opt/data` (memories, skills, cron jobs), but writes to `/work`
+still persist for later sessions and reads outside `/work` remain open (except `.env` and
+credential stores; accepted risk, APB-86). Neither `file` nor `memory` may sit in a session
+that takes in web or handover text. `todo` (an in-memory list for the one session) may go with
+anything allowed.
 
 ## Handover: `start <task> --from <run_id>`
 
@@ -223,10 +227,10 @@ result cannot contain a matching end marker. Before it is inserted, the input is
 invalid UTF-8 replaced, control characters other than newline and tab removed.
 
 **Why not a file?** Handing the input over as a file would need the `file` toolset to read it,
-and that toolset can reach `/opt/data` (see above). A worker's result may quote web pages, so
-it can carry instructions written by whoever wrote those pages. In the prompt, with the
-reviewer on `toolsets: [todo]` (an in-memory to-do list: no files, web, memory or processes),
-the worst such text can do is make the review itself wrong.
+which is refused on `input_from` tasks (above) and can still read outside `/work`. A worker's
+result may quote web pages, so it can carry instructions written by whoever wrote those pages.
+In the prompt, with the reviewer on `toolsets: [todo]` (an in-memory to-do list: no files, web,
+memory or processes), the worst such text can do is make the review itself wrong.
 
 **So: n8n must never act on `APPROVED` by itself.** The reviewer's verdict is text written by
 a model that has read untrusted text; it can be steered. The verdict goes to Telegram for Jon
@@ -294,8 +298,8 @@ in case `docker exec` itself hangs.
 `scripts/test-agent-run.sh` (about 110 s; `--quick` skips the timeout test) runs the script
 with a temporary `HOME`, test task files via `AGENT_RUN_TASKS`, and fake `docker` and
 `hermes` commands, so it never starts real Hermes or touches `~/runs`. It covers input
-checks, task-file checks, the allowlist, the web-text/persistent-writes rule, a fake Hermes that refuses unknown
-toolset names like the real gateway, busy,
+checks, task-file checks, the allowlist, the web-text/handover + persistent-writes rule, a fake
+Hermes that refuses unknown toolset names like the real gateway, busy,
 leftover-process cleanup, timeout, and the handover: `--from` happy path, the input reaching
 Hermes between matching markers, every refusal above (with no lock or run left behind),
 cleaning of control characters, a fake end marker staying inside the data, and grammar
