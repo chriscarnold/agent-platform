@@ -192,11 +192,16 @@ task mix2 "toolsets: [cronjob, file]"
 ar "start mix2"; check "mix cronjob,file" 'refused (names cronjob)' refused_clean "not allowed for agent-run: cronjob"
 check "refusal is one line of JSON" 'single-line JSON' one_json_line
 
-# web text (web, search) never together with persistent writes (file, memory)
+# web text (web, search, or input_from) never together with persistent writes (file, memory)
 for combo in "web, file" "file, search, todo" "web, memory" "todo, memory, search"; do
   n=$((n + 1)); task "combo-$n" "toolsets: [$combo]"
   ar "start combo-$n"
   check "web text + persistent: [$combo]" 'refused' refused_clean "may not be combined (web text + persistent writes)"
+done
+for combo in "file" "memory" "todo, file" "memory, todo"; do
+  n=$((n + 1)); task "combo-in-$n" "toolsets: [$combo]" "input_from: [worker]"
+  ar "start combo-in-$n"
+  check "input_from + persistent: [$combo]" 'refused' refused_clean "input_from and toolset"
 done
 task badin "toolsets: [todo]" "input_from: [Worker]"
 ar "start badin"; check "input_from: bad task name" 'refused' refused_clean "bad input_from task name"
@@ -285,6 +290,12 @@ arf "start review"
 check "input_from task without --from" 'refused, nothing left' refused_from "task needs input: start review --from <run_id>" 2
 arf "start nosuchtask --from $W"
 check "--from with unknown task" 'refused, nothing left' refused_from "unknown task" 2
+task badrev-file "toolsets: [file]" "input_from: [worker]"
+arf "start badrev-file --from $W"
+check "--from with input_from + file" 'refused, nothing left' refused_from "input_from and toolset file may not be combined" 2
+task badrev-mem "toolsets: [memory]" "input_from: [worker]"
+arf "start badrev-mem --from $W"
+check "--from with input_from + memory" 'refused, nothing left' refused_from "input_from and toolset memory may not be combined" 2
 
 # the input is data: control characters dropped, a fake end marker stays inside the block
 mkrun 20250101-000008-aaaaa8 "done" worker
