@@ -39,7 +39,7 @@ case "\$1" in
   *) exit 1 ;;
 esac
 EOF
-# hermes: FAKE_MODE ok|sleep|leftover|hang. Writes usage to the --usage-file path (mapped
+# hermes: FAKE_MODE ok|sleep|leftover|hang|sigkill. Writes usage to the --usage-file path (mapped
 # from /opt/data to the fake data dir) and the -z prompt to data/prompt-last.txt. Answers
 # \$FAKE_ANSWER (default "fake answer"). Fake tool processes carry \$MARK in their argv.
 # Like the real gateway, it refuses a -t name Hermes doesn't know (exit 1, invalid_params),
@@ -69,6 +69,7 @@ case "\${FAKE_MODE:-ok}" in
             sleep 3; echo "left one behind" ;;
   hang)     setsid bash -c "exec -a $MARK-hang sleep 600" < /dev/null > /dev/null 2>&1 &
             sleep 600 ;;
+  sigkill)  kill -9 \$\$ ;;
 esac
 EOF
 chmod +x "$T/bin/docker" "$T/bin/hermes"
@@ -129,6 +130,7 @@ sys.exit(0 if ok else 1)' "$T/data/prompt-last.txt" "$1"
 }
 busy_no_new() { is '{"state":"busy"}' 0 && [[ "$(nruns)" == "$BEFORE" ]]; }
 nonce() { grep -o '^<<<INPUT [0-9a-f]*>>>$' "$T/data/prompt-last.txt" | head -1; }
+killed_137() { has '"state":"failed"' 0 && has '"summary":"exit 137: killed (OOM or SIGKILL)"' 0 && lock_free; }
 # shellcheck source=/dev/null
 toolsets_passed() { ( . "$T/home/runs/$1/task.env" && [[ "$RUN_TOOLSETS" == "$2" ]] ); }
 
@@ -328,6 +330,11 @@ ar "result $id"; check "result while running" 'error, exit 1' has "run still run
 wait_state "$id" 20 || true
 check "  ...first run done after" 'done' has '"state":"done"' 0
 check "  ...lock released" 'lock free' lock_free
+
+# --- exit 137 before host backstop: OOM/SIGKILL is failed, not timeout (APB-85)
+export FAKE_MODE=sigkill
+ar "start ok"; id=$(run_id); wait_state "$id" 20 || true
+check "exit 137 before backstop (OOM/SIGKILL)" 'failed, exit 137: killed (OOM or SIGKILL), lock free' killed_137
 
 # --- watchdog: leftover tool process after a normal exit ---------------------
 export FAKE_MODE=leftover

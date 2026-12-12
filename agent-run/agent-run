@@ -271,6 +271,8 @@ runner() {
   args=(-z "$prompt" -t "$RUN_TOOLSETS" --usage-file "/opt/data/agent-runs/$id.json")
   [[ -n "$RUN_MODEL" ]] && args+=(-m "$RUN_MODEL")
   local secs=$((RUN_TIMEOUT_MIN * 60))
+  local backstop=$((secs + 120))
+  local elapsed=0
 
   rc=0
   if [[ -z "$data" ]]; then
@@ -279,9 +281,11 @@ runner() {
     mkdir -p "$data/agent-runs"
     # The timeout is enforced inside the container by WATCHDOG; the host-side timeout is
     # only a backstop in case docker exec itself hangs.
-    timeout -k 30 $((secs + 120)) \
+    local t0=$SECONDS
+    timeout -k 30 "$backstop" \
       docker exec -w /work "$CONTAINER" sh -c "$WATCHDOG" agent-run "$secs" "${args[@]}" \
       < /dev/null > "$dir/result.md" 2> "$dir/log" || rc=$?
+    elapsed=$((SECONDS - t0))
   fi
   if (( $(stat -c %s "$dir/result.md" 2>/dev/null || echo 0) > RESULT_CAP )); then
     truncate -s "$RESULT_CAP" "$dir/result.md"
@@ -292,9 +296,12 @@ runner() {
   fi
 
   case $rc in
-    0)       state="done" ;;
-    124|137) state=timeout ;;
-    *)       state=failed ;;
+    0)   state="done" ;;
+    124) state=timeout ;;
+    # 137 is SIGKILL: host-side timeout -k only sends it at/after the backstop;
+    # before that it came from an OOM kill (mem_limit: 2g) or external SIGKILL (APB-85).
+    137) if (( elapsed >= backstop )); then state=timeout; else state=failed; fi ;;
+    *)   state=failed ;;
   esac
   summary=$(python3 -I -c '
 import json, sys
@@ -313,6 +320,8 @@ if state == "done":
     s = first
 elif state == "timeout":
     s = "timed out after %s min" % mins
+elif rc == "137":
+    s = "exit 137: killed (OOM or SIGKILL)"
 else:
     s = "exit %s" % rc
     if u.get("turn_exit_reason"): s += ": " + u["turn_exit_reason"]
